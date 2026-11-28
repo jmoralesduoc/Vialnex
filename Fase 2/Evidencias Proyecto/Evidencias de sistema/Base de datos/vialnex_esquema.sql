@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 5esKaldsUTglEPlMhDr91gBKEGIqCz5P9qPvtN0h48WObCkHenRdvW2agizUcZm
+\restrict a4NQieicLdD6K3aaep1EiVD7QWtKRjZCkXK62k1MKirDTXhnznFgl1kgsxNgWZA
 
 -- Dumped from database version 18.6 (Ubuntu 18.6-0ubuntu0.26.04.1)
 -- Dumped by pg_dump version 18.6 (Ubuntu 18.6-0ubuntu0.26.04.1)
@@ -129,9 +129,9 @@ BEGIN
    RAISE EXCEPTION 'Identidad de aplicación inválida para el historial'; END IF;
  ELSIF TG_OP='INSERT' THEN v_usuario:=NEW.creada_por;
  END IF;
- INSERT INTO "VialNex".orden_estados(orden_id,estado,estado_previo,cambiado_por,origen)
+ INSERT INTO "VialNex".orden_estados(orden_id,estado,estado_previo,cambiado_por,origen,observacion)
  VALUES(NEW.id,NEW.estado,CASE WHEN TG_OP='UPDATE' THEN OLD.estado ELSE NULL END,
- v_usuario,CASE WHEN TG_OP='INSERT' THEN 'creacion' ELSE 'transicion' END);
+ v_usuario,CASE WHEN TG_OP='INSERT' THEN 'creacion' ELSE 'transicion' END,NULLIF(current_setting('vialnex.observacion',TRUE),''));
  RETURN NEW;
 END;
 $$;
@@ -151,6 +151,59 @@ $$;
 
 
 --
+-- Name: cancelar_orden(bigint, bigint, text); Type: FUNCTION; Schema: VialNex; Owner: -
+--
+
+CREATE FUNCTION "VialNex".cancelar_orden(p_orden bigint, p_usuario bigint, p_motivo text) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE o "VialNex".ordenes%ROWTYPE;
+ v_motivo TEXT := NULLIF(BTRIM(p_motivo), '');
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM "VialNex".usuarios u
+   JOIN "VialNex".usuarios_roles ur ON ur.usuario_id=u.id
+   JOIN "VialNex".roles r ON r.id=ur.rol_id
+  WHERE u.id=p_usuario AND u.activo AND u.web
+    AND r.nombre IN ('despachador','administrador')) THEN
+  RAISE EXCEPTION 'Solo despacho o administración puede cancelar órdenes';
+ END IF;
+ IF v_motivo IS NULL THEN
+  RAISE EXCEPTION 'Motivo de cancelación obligatorio'; END IF;
+ IF length(v_motivo) > 500 THEN
+  RAISE EXCEPTION 'Motivo de cancelación demasiado largo'; END IF;
+
+ SELECT * INTO o FROM "VialNex".ordenes WHERE id=p_orden FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Orden inexistente'; END IF;
+ IF o.estado = 'cancelada' THEN
+  RAISE EXCEPTION 'La orden ya está cancelada'; END IF;
+ IF o.orden_origen_id IS NOT NULL THEN
+  RAISE EXCEPTION 'Una reposición no se cancela'; END IF;
+ IF o.estado <> 'en_bodega' OR o.ruta_id IS NOT NULL THEN
+  RAISE EXCEPTION 'Solo se cancela una orden en bodega y sin ruta'; END IF;
+ IF EXISTS(SELECT 1 FROM "VialNex".posiciones
+            WHERE orden_id=p_orden AND estado<>'pendiente') THEN
+  RAISE EXCEPTION 'La orden tiene bultos escaneados: corregirlos antes de cancelar';
+ END IF;
+
+ -- Quién y por qué, para el disparador del historial
+ PERFORM set_config('vialnex.usuario_id', p_usuario::text, TRUE);
+ PERFORM set_config('vialnex.observacion', 'Cancelada: ' || v_motivo, TRUE);
+ UPDATE "VialNex".ordenes SET estado='cancelada' WHERE id=p_orden;
+ -- Se limpia para que no se cuele en otro cambio de la misma transacción
+ PERFORM set_config('vialnex.observacion', '', TRUE);
+
+ -- La venta vuelve a quedar despachable si ninguna orden viva la cubre
+ UPDATE "VialNex".ventas v SET estado='registrada'
+  WHERE v.estado='confirmada'
+    AND v.id IN (SELECT venta_id FROM "VialNex".guias WHERE orden_id=p_orden)
+    AND NOT EXISTS(SELECT 1 FROM "VialNex".guias g
+                     JOIN "VialNex".ordenes o2 ON o2.id=g.orden_id
+                    WHERE g.venta_id=v.id AND o2.estado<>'cancelada');
+END;
+$$;
+
+
+--
 -- Name: cerrar_ruta(bigint, bigint); Type: FUNCTION; Schema: VialNex; Owner: -
 --
 
@@ -162,8 +215,15 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM "VialNex".usuarios u
  JOIN "VialNex".usuarios_roles ur ON ur.usuario_id=u.id
  JOIN "VialNex".roles ro ON ro.id=ur.rol_id
- WHERE u.id=p_usuario AND u.activo AND u.web AND ro.nombre IN ('despachador','administrador')) THEN
-  RAISE EXCEPTION 'Solo despacho o administración puede cerrar ruta'; END IF;
+ WHERE u.id=p_usuario AND u.activo AND u.web AND ro.nombre IN ('despachador','administrador'))
+ -- Nuevo: el conductor asignado a la ruta, con rol transporte en el movil.
+ AND NOT EXISTS(SELECT 1 FROM "VialNex".rutas r
+ JOIN "VialNex".personal pe ON pe.id=r.conductor_id AND pe.activo
+ JOIN "VialNex".usuarios u ON u.id=pe.usuario_id
+ JOIN "VialNex".usuarios_roles ur ON ur.usuario_id=u.id
+ JOIN "VialNex".roles ro ON ro.id=ur.rol_id
+ WHERE r.id=p_ruta AND u.id=p_usuario AND u.activo AND u.movil AND ro.nombre='transporte') THEN
+  RAISE EXCEPTION 'Solo despacho, administración o el conductor de la ruta puede cerrarla'; END IF;
  SELECT estado INTO v_estado FROM "VialNex".rutas WHERE id=p_ruta FOR UPDATE;
  IF NOT FOUND OR v_estado<>'en_ruta' THEN RAISE EXCEPTION 'Ruta no está en ejecución'; END IF;
  IF NOT EXISTS(SELECT 1 FROM "VialNex".paradas_ruta WHERE ruta_id=p_ruta) THEN
@@ -429,7 +489,7 @@ BEGIN
  IF v_venta.estado='anulada' THEN RAISE EXCEPTION 'Venta anulada'; END IF;
  -- Una venta con orden previa no se vuelve a despachar desde esta función.
  -- La cancelación/reemisión requiere su propio proceso explícito.
- IF EXISTS(SELECT 1 FROM "VialNex".guias WHERE venta_id=p_venta) THEN
+ IF EXISTS(SELECT 1 FROM "VialNex".guias g JOIN "VialNex".ordenes o ON o.id=g.orden_id WHERE g.venta_id=p_venta AND o.estado<>'cancelada') THEN
   RAISE EXCEPTION 'La venta ya tiene una orden; usar reposición cuando corresponda'; END IF;
  IF p_posiciones IS NULL OR jsonb_typeof(p_posiciones)<>'array' THEN
   RAISE EXCEPTION 'Posiciones debe ser un arreglo'; END IF;
@@ -613,11 +673,15 @@ $$;
 CREATE FUNCTION "VialNex".proteger_posicion_procesada() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE v_estado TEXT;
+DECLARE v_estado TEXT; v_ultimo TEXT;
 BEGIN
  SELECT estado INTO v_estado FROM "VialNex".ordenes
  WHERE id=OLD.orden_id FOR UPDATE;
- IF EXISTS(SELECT 1 FROM "VialNex".eventos_carga WHERE posicion_id=OLD.id)
+ -- El ultimo evento manda: si es 'revertida', la posicion volvio a
+ -- pendiente y puede marcarse de nuevo. Mismo instante: decide el id.
+ SELECT tipo INTO v_ultimo FROM "VialNex".eventos_carga
+ WHERE posicion_id=OLD.id ORDER BY ocurrido_en DESC, id DESC LIMIT 1;
+ IF (v_ultimo IS NOT NULL AND v_ultimo <> 'revertida')
  OR v_estado <> 'en_bodega' THEN
   RAISE EXCEPTION 'Posición procesada o de orden confirmada: no se modifica ni elimina';
  END IF;
@@ -958,6 +1022,53 @@ $$;
 
 
 --
+-- Name: revertir_posicion(bigint, bigint, text); Type: FUNCTION; Schema: VialNex; Owner: -
+--
+
+CREATE FUNCTION "VialNex".revertir_posicion(p_posicion bigint, p_usuario bigint, p_nota text) RETURNS bigint
+    LANGUAGE plpgsql
+    AS $$
+DECLARE p "VialNex".posiciones%ROWTYPE; v_orden TEXT; v_evento BIGINT;
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM "VialNex".usuarios u
+ JOIN "VialNex".usuarios_roles ur ON ur.usuario_id=u.id
+ JOIN "VialNex".roles r ON r.id=ur.rol_id
+ WHERE u.id=p_usuario AND u.activo AND (u.web OR u.movil)
+ AND r.nombre IN ('bodega','administrador')) THEN
+  RAISE EXCEPTION 'Usuario sin permiso para corregir la carga';
+ END IF;
+ IF NULLIF(BTRIM(p_nota),'') IS NULL THEN
+  RAISE EXCEPTION 'La corrección necesita una nota';
+ END IF;
+ SELECT * INTO p FROM "VialNex".posiciones WHERE id=p_posicion;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Posición inexistente'; END IF;
+ SELECT estado INTO v_orden FROM "VialNex".ordenes WHERE id=p.orden_id FOR UPDATE;
+ IF v_orden <> 'en_bodega' THEN
+  RAISE EXCEPTION 'La orden ya no admite carga';
+ END IF;
+ -- Releer con la orden bloqueada: otro escaneo pudo cambiarla.
+ SELECT * INTO p FROM "VialNex".posiciones WHERE id=p_posicion FOR UPDATE;
+ IF p.estado = 'pendiente' THEN
+  RAISE EXCEPTION 'La posición ya está pendiente';
+ END IF;
+ INSERT INTO "VialNex".eventos_carga(posicion_id,usuario_id,tipo,observacion)
+ VALUES(p.id,p_usuario,'revertida',BTRIM(p_nota))
+ RETURNING id INTO v_evento;
+ UPDATE "VialNex".posiciones SET estado='pendiente', foto_url=NULL,
+ marcada_por=NULL, marcada_en=NULL, observaciones=NULL WHERE id=p.id;
+ RETURN v_evento;
+END;
+$$;
+
+
+--
+-- Name: FUNCTION revertir_posicion(p_posicion bigint, p_usuario bigint, p_nota text); Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON FUNCTION "VialNex".revertir_posicion(p_posicion bigint, p_usuario bigint, p_nota text) IS 'Devuelve a pendiente una posicion marcada, con la orden en bodega. Deja un evento revertida con la nota; los eventos anteriores quedan.';
+
+
+--
 -- Name: un_solo_rol_movil(); Type: FUNCTION; Schema: VialNex; Owner: -
 --
 
@@ -1066,6 +1177,36 @@ $$;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: avisos_proveedor_abiertos; Type: TABLE; Schema: VialNex; Owner: -
+--
+
+CREATE TABLE "VialNex".avisos_proveedor_abiertos (
+    id bigint NOT NULL,
+    proveedor_id integer NOT NULL,
+    medio character varying(20) NOT NULL,
+    documentos integer DEFAULT 0 NOT NULL,
+    abierto_por integer,
+    abierto_en timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT avisos_documentos_no_negativo CHECK ((documentos >= 0)),
+    CONSTRAINT avisos_medio_valido CHECK (((medio)::text = ANY ((ARRAY['correo'::character varying, 'whatsapp'::character varying])::text[])))
+);
+
+
+--
+-- Name: avisos_proveedor_abiertos_id_seq; Type: SEQUENCE; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE "VialNex".avisos_proveedor_abiertos ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME "VialNex".avisos_proveedor_abiertos_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
 
 --
 -- Name: cambios_ruta; Type: TABLE; Schema: VialNex; Owner: -
@@ -1269,7 +1410,16 @@ CREATE TABLE "VialNex".documentos (
     tipo character varying(80) NOT NULL,
     archivo_url text NOT NULL,
     vence_en date,
-    CONSTRAINT documentos_check CHECK ((num_nonnulls(vehiculo_id, personal_id, guia_id) = 1))
+    tipo_vehiculo_codigo character varying(30),
+    vigente_desde date,
+    numero_documento character varying(100),
+    entidad_emisora character varying(150),
+    registrado_por bigint,
+    registrado_en timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    anulado boolean DEFAULT false NOT NULL,
+    observaciones text,
+    CONSTRAINT documentos_check CHECK ((num_nonnulls(vehiculo_id, personal_id, guia_id) = 1)),
+    CONSTRAINT vn_documentacion_vehicular_completa CHECK (((tipo_vehiculo_codigo IS NULL) OR ((vehiculo_id IS NOT NULL) AND (personal_id IS NULL) AND (guia_id IS NULL) AND (vigente_desde IS NOT NULL) AND (vence_en IS NOT NULL) AND (vence_en >= vigente_desde) AND (NULLIF(btrim(archivo_url), ''::text) IS NOT NULL))))
 );
 
 
@@ -1516,6 +1666,56 @@ ALTER TABLE "VialNex".hitos_ruta ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTIT
 
 
 --
+-- Name: indisponibilidades_vehiculo; Type: TABLE; Schema: VialNex; Owner: -
+--
+
+CREATE TABLE "VialNex".indisponibilidades_vehiculo (
+    id bigint NOT NULL,
+    vehiculo_id integer NOT NULL,
+    motivo character varying(30) NOT NULL,
+    detalle character varying(500) DEFAULT ''::character varying NOT NULL,
+    desde date NOT NULL,
+    regreso_estimado date,
+    hasta date,
+    registrada_por integer,
+    resuelta_por integer,
+    creado_en timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT indisp_hasta_despues CHECK (((hasta IS NULL) OR (hasta >= desde))),
+    CONSTRAINT indisp_motivo_valido CHECK (((motivo)::text = ANY ((ARRAY['falla_mecanica'::character varying, 'mantencion_proveedor'::character varying, 'documentos'::character varying, 'otro'::character varying])::text[]))),
+    CONSTRAINT indisp_regreso_despues CHECK (((regreso_estimado IS NULL) OR (regreso_estimado >= desde))),
+    CONSTRAINT indisp_resolucion_completa CHECK (((hasta IS NULL) = (resuelta_por IS NULL)))
+);
+
+
+--
+-- Name: COLUMN indisponibilidades_vehiculo.regreso_estimado; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON COLUMN "VialNex".indisponibilidades_vehiculo.regreso_estimado IS 'Cuando dice el proveedor que vuelve. Solo orienta: no cierra nada.';
+
+
+--
+-- Name: COLUMN indisponibilidades_vehiculo.hasta; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON COLUMN "VialNex".indisponibilidades_vehiculo.hasta IS 'Null mientras siga sin poder salir. Con fecha, esta resuelta.';
+
+
+--
+-- Name: indisponibilidades_vehiculo_id_seq; Type: SEQUENCE; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE "VialNex".indisponibilidades_vehiculo ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME "VialNex".indisponibilidades_vehiculo_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: mantenimientos; Type: TABLE; Schema: VialNex; Owner: -
 --
 
@@ -1726,8 +1926,16 @@ CREATE TABLE "VialNex".personal (
     cargo character varying(80) NOT NULL,
     licencia character varying(30),
     licencia_vence date,
-    activo boolean DEFAULT true NOT NULL
+    activo boolean DEFAULT true NOT NULL,
+    vehiculo_habitual_id bigint
 );
+
+
+--
+-- Name: COLUMN personal.vehiculo_habitual_id; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON COLUMN "VialNex".personal.vehiculo_habitual_id IS 'El camion que suele llevar. Solo se usa para proponerlo al crear la ruta; el vehiculo que vale es rutas.vehiculo_id.';
 
 
 --
@@ -1771,6 +1979,44 @@ CREATE TABLE "VialNex".posiciones (
 
 ALTER TABLE "VialNex".posiciones ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME "VialNex".posiciones_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: proveedores; Type: TABLE; Schema: VialNex; Owner: -
+--
+
+CREATE TABLE "VialNex".proveedores (
+    id integer NOT NULL,
+    nombre character varying(150) NOT NULL,
+    contacto character varying(150) DEFAULT ''::character varying NOT NULL,
+    correo character varying(255) DEFAULT ''::character varying NOT NULL,
+    telefono character varying(40) DEFAULT ''::character varying NOT NULL,
+    activo boolean DEFAULT true NOT NULL,
+    creado_en timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT proveedores_correo_valido CHECK ((((correo)::text = ''::text) OR ((correo)::text ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'::text))),
+    CONSTRAINT proveedores_nombre_no_vacio CHECK ((btrim((nombre)::text) <> ''::text))
+);
+
+
+--
+-- Name: TABLE proveedores; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON TABLE "VialNex".proveedores IS 'Transportistas duenos de los camiones. La flota de vialNex es externa.';
+
+
+--
+-- Name: proveedores_id_seq; Type: SEQUENCE; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE "VialNex".proveedores ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME "VialNex".proveedores_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1968,6 +2214,20 @@ ALTER TABLE "VialNex".tarifas ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: tipos_documento_vehiculo; Type: TABLE; Schema: VialNex; Owner: -
+--
+
+CREATE TABLE "VialNex".tipos_documento_vehiculo (
+    codigo character varying(30) NOT NULL,
+    nombre character varying(100) NOT NULL,
+    obligatorio boolean DEFAULT true NOT NULL,
+    dias_alerta integer DEFAULT 30 NOT NULL,
+    activo boolean DEFAULT true NOT NULL,
+    CONSTRAINT tipos_documento_vehiculo_dias_alerta_check CHECK ((dias_alerta >= 0))
 );
 
 
@@ -2176,6 +2436,126 @@ CREATE VIEW "VialNex".v_cobranza AS
 
 
 --
+-- Name: vehiculos; Type: TABLE; Schema: VialNex; Owner: -
+--
+
+CREATE TABLE "VialNex".vehiculos (
+    id bigint NOT NULL,
+    patente character varying(15) NOT NULL,
+    marca character varying(80),
+    modelo character varying(80),
+    kilometraje numeric(12,2) DEFAULT 0 NOT NULL,
+    estado character varying(30) DEFAULT 'operativo'::character varying NOT NULL,
+    capacidad_kg numeric(12,2),
+    capacidad_m3 numeric(12,3),
+    largo_util_cm numeric,
+    ancho_util_cm numeric,
+    alto_util_cm numeric,
+    proveedor_id integer,
+    CONSTRAINT vehiculos_capacidad_kg_check CHECK ((capacidad_kg > (0)::numeric)),
+    CONSTRAINT vehiculos_capacidad_m3_check CHECK ((capacidad_m3 > (0)::numeric)),
+    CONSTRAINT vehiculos_estado_check CHECK (((estado)::text = ANY ((ARRAY['operativo'::character varying, 'mantenimiento'::character varying, 'fuera_servicio'::character varying])::text[]))),
+    CONSTRAINT vehiculos_kilometraje_check CHECK ((kilometraje >= (0)::numeric)),
+    CONSTRAINT vn_vehiculo_dimensiones CHECK ((((largo_util_cm IS NULL) OR (largo_util_cm > (0)::numeric)) AND ((ancho_util_cm IS NULL) OR (ancho_util_cm > (0)::numeric)) AND ((alto_util_cm IS NULL) OR (alto_util_cm > (0)::numeric))))
+);
+
+
+--
+-- Name: COLUMN vehiculos.largo_util_cm; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON COLUMN "VialNex".vehiculos.largo_util_cm IS 'Medida interior del espacio de carga, en cm. No la exterior del vehiculo.';
+
+
+--
+-- Name: COLUMN vehiculos.ancho_util_cm; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON COLUMN "VialNex".vehiculos.ancho_util_cm IS 'Ancho interior útil de carga en centímetros.';
+
+
+--
+-- Name: COLUMN vehiculos.alto_util_cm; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON COLUMN "VialNex".vehiculos.alto_util_cm IS 'Altura interior útil de carga en centímetros.';
+
+
+--
+-- Name: COLUMN vehiculos.proveedor_id; Type: COMMENT; Schema: VialNex; Owner: -
+--
+
+COMMENT ON COLUMN "VialNex".vehiculos.proveedor_id IS 'De quien es el camion. Puede ser null: los propios no tienen proveedor.';
+
+
+--
+-- Name: v_documentacion_vehiculos; Type: VIEW; Schema: VialNex; Owner: -
+--
+
+CREATE VIEW "VialNex".v_documentacion_vehiculos AS
+ WITH hoy AS (
+         SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'America/Santiago'::text))::date AS fecha
+        )
+ SELECT v.id AS vehiculo_id,
+    v.patente,
+    v.marca,
+    v.modelo,
+    v.estado AS estado_vehiculo,
+    t.codigo AS tipo_codigo,
+    t.nombre AS tipo_documento,
+    t.obligatorio,
+    t.dias_alerta,
+    d.id AS documento_id,
+    d.numero_documento,
+    d.entidad_emisora,
+    d.archivo_url,
+    d.vigente_desde,
+    d.vence_en,
+    hoy.fecha AS fecha_consulta,
+    (d.vence_en - hoy.fecha) AS dias_para_vencer,
+        CASE
+            WHEN (d.id IS NULL) THEN 'sin_documento'::text
+            WHEN (d.vigente_desde > hoy.fecha) THEN 'pendiente_vigencia'::text
+            WHEN (d.vence_en < hoy.fecha) THEN 'vencido'::text
+            WHEN ((d.vence_en - hoy.fecha) <= t.dias_alerta) THEN 'por_vencer'::text
+            ELSE 'vigente'::text
+        END AS estado_documento,
+    COALESCE(((d.vigente_desde <= hoy.fecha) AND (d.vence_en >= hoy.fecha)), false) AS vigente_hoy
+   FROM ((("VialNex".vehiculos v
+     CROSS JOIN "VialNex".tipos_documento_vehiculo t)
+     CROSS JOIN hoy)
+     LEFT JOIN LATERAL ( SELECT doc.id,
+            doc.vehiculo_id,
+            doc.personal_id,
+            doc.guia_id,
+            doc.tipo,
+            doc.archivo_url,
+            doc.vence_en,
+            doc.tipo_vehiculo_codigo,
+            doc.vigente_desde,
+            doc.numero_documento,
+            doc.entidad_emisora,
+            doc.registrado_por,
+            doc.registrado_en,
+            doc.anulado,
+            doc.observaciones
+           FROM "VialNex".documentos doc
+          WHERE ((doc.vehiculo_id = v.id) AND ((doc.tipo_vehiculo_codigo)::text = (t.codigo)::text) AND (NOT doc.anulado))
+          ORDER BY
+                CASE
+                    WHEN ((doc.vigente_desde <= hoy.fecha) AND (doc.vence_en >= hoy.fecha)) THEN 0
+                    WHEN (doc.vigente_desde <= hoy.fecha) THEN 1
+                    ELSE 2
+                END,
+                CASE
+                    WHEN (doc.vigente_desde > hoy.fecha) THEN doc.vigente_desde
+                    ELSE NULL::date
+                END, doc.vence_en DESC, doc.vigente_desde DESC, doc.id DESC
+         LIMIT 1) d ON (true))
+  WHERE t.activo;
+
+
+--
 -- Name: v_estado_cobranza; Type: VIEW; Schema: VialNex; Owner: -
 --
 
@@ -2194,6 +2574,31 @@ CREATE VIEW "VialNex".v_estado_cobranza AS
             ELSE 'pendiente_pago'::text
         END AS estado_cobro
    FROM "VialNex".v_cobranza c;
+
+
+--
+-- Name: v_monitoreo_documental_vehiculos; Type: VIEW; Schema: VialNex; Owner: -
+--
+
+CREATE VIEW "VialNex".v_monitoreo_documental_vehiculos AS
+ SELECT vehiculo_id,
+    patente,
+    marca,
+    modelo,
+    estado_vehiculo,
+    count(*) FILTER (WHERE obligatorio) AS documentos_requeridos,
+    count(*) FILTER (WHERE (obligatorio AND vigente_hoy)) AS documentos_vigentes,
+    count(*) FILTER (WHERE (obligatorio AND (estado_documento = 'sin_documento'::text))) AS faltantes,
+    count(*) FILTER (WHERE (obligatorio AND (estado_documento = 'vencido'::text))) AS vencidos,
+    count(*) FILTER (WHERE (obligatorio AND (estado_documento = 'pendiente_vigencia'::text))) AS no_iniciados,
+    count(*) FILTER (WHERE (obligatorio AND (estado_documento = 'por_vencer'::text))) AS por_vencer,
+        CASE
+            WHEN bool_or((obligatorio AND (NOT vigente_hoy))) THEN 'incompleta_o_vencida'::text
+            WHEN bool_or((obligatorio AND (estado_documento = 'por_vencer'::text))) THEN 'por_vencer'::text
+            ELSE 'al_dia'::text
+        END AS estado_documentacion
+   FROM "VialNex".v_documentacion_vehiculos
+  GROUP BY vehiculo_id, patente, marca, modelo, estado_vehiculo;
 
 
 --
@@ -2271,48 +2676,27 @@ CREATE VIEW "VialNex".v_totales_ventas AS
 
 
 --
--- Name: vehiculos; Type: TABLE; Schema: VialNex; Owner: -
+-- Name: v_vehiculos_no_disponibles; Type: VIEW; Schema: VialNex; Owner: -
 --
 
-CREATE TABLE "VialNex".vehiculos (
-    id bigint NOT NULL,
-    patente character varying(15) NOT NULL,
-    marca character varying(80),
-    modelo character varying(80),
-    kilometraje numeric(12,2) DEFAULT 0 NOT NULL,
-    estado character varying(30) DEFAULT 'operativo'::character varying NOT NULL,
-    capacidad_kg numeric(12,2),
-    capacidad_m3 numeric(12,3),
-    largo_util_cm numeric,
-    ancho_util_cm numeric,
-    alto_util_cm numeric,
-    CONSTRAINT vehiculos_capacidad_kg_check CHECK ((capacidad_kg > (0)::numeric)),
-    CONSTRAINT vehiculos_capacidad_m3_check CHECK ((capacidad_m3 > (0)::numeric)),
-    CONSTRAINT vehiculos_estado_check CHECK (((estado)::text = ANY ((ARRAY['operativo'::character varying, 'mantenimiento'::character varying, 'fuera_servicio'::character varying])::text[]))),
-    CONSTRAINT vehiculos_kilometraje_check CHECK ((kilometraje >= (0)::numeric)),
-    CONSTRAINT vn_vehiculo_dimensiones CHECK ((((largo_util_cm IS NULL) OR (largo_util_cm > (0)::numeric)) AND ((ancho_util_cm IS NULL) OR (ancho_util_cm > (0)::numeric)) AND ((alto_util_cm IS NULL) OR (alto_util_cm > (0)::numeric))))
-);
+CREATE VIEW "VialNex".v_vehiculos_no_disponibles AS
+ SELECT v.id AS vehiculo_id,
+    v.patente,
+    i.id AS indisponibilidad_id,
+    i.motivo,
+    i.detalle,
+    i.desde,
+    i.regreso_estimado
+   FROM ("VialNex".vehiculos v
+     JOIN "VialNex".indisponibilidades_vehiculo i ON ((i.vehiculo_id = v.id)))
+  WHERE ((i.hasta IS NULL) AND (i.desde <= CURRENT_DATE));
 
 
 --
--- Name: COLUMN vehiculos.largo_util_cm; Type: COMMENT; Schema: VialNex; Owner: -
+-- Name: VIEW v_vehiculos_no_disponibles; Type: COMMENT; Schema: VialNex; Owner: -
 --
 
-COMMENT ON COLUMN "VialNex".vehiculos.largo_util_cm IS 'Medida interior del espacio de carga, en cm. No la exterior del vehiculo.';
-
-
---
--- Name: COLUMN vehiculos.ancho_util_cm; Type: COMMENT; Schema: VialNex; Owner: -
---
-
-COMMENT ON COLUMN "VialNex".vehiculos.ancho_util_cm IS 'Ancho interior útil de carga en centímetros.';
-
-
---
--- Name: COLUMN vehiculos.alto_util_cm; Type: COMMENT; Schema: VialNex; Owner: -
---
-
-COMMENT ON COLUMN "VialNex".vehiculos.alto_util_cm IS 'Altura interior útil de carga en centímetros.';
+COMMENT ON VIEW "VialNex".v_vehiculos_no_disponibles IS 'Camiones con una indisponibilidad vigente y ya empezada. Despacho la consulta antes de armar una ruta.';
 
 
 --
@@ -2394,6 +2778,14 @@ ALTER TABLE "VialNex".zonas ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     NO MAXVALUE
     CACHE 1
 );
+
+
+--
+-- Name: avisos_proveedor_abiertos avisos_proveedor_abiertos_pkey; Type: CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".avisos_proveedor_abiertos
+    ADD CONSTRAINT avisos_proveedor_abiertos_pkey PRIMARY KEY (id);
 
 
 --
@@ -2581,6 +2973,14 @@ ALTER TABLE ONLY "VialNex".hitos_ruta
 
 
 --
+-- Name: indisponibilidades_vehiculo indisponibilidades_vehiculo_pkey; Type: CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".indisponibilidades_vehiculo
+    ADD CONSTRAINT indisponibilidades_vehiculo_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: mantenimientos mantenimientos_pkey; Type: CONSTRAINT; Schema: VialNex; Owner: -
 --
 
@@ -2701,6 +3101,14 @@ ALTER TABLE ONLY "VialNex".posiciones
 
 
 --
+-- Name: proveedores proveedores_pkey; Type: CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".proveedores
+    ADD CONSTRAINT proveedores_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: recargos_ventas recargos_ventas_pkey; Type: CONSTRAINT; Schema: VialNex; Owner: -
 --
 
@@ -2762,6 +3170,22 @@ ALTER TABLE ONLY "VialNex".tarifas
 
 ALTER TABLE ONLY "VialNex".tarifas
     ADD CONSTRAINT tarifas_zona_id_tramo_id_vigente_desde_key UNIQUE (zona_id, tramo_id, vigente_desde);
+
+
+--
+-- Name: tipos_documento_vehiculo tipos_documento_vehiculo_nombre_key; Type: CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".tipos_documento_vehiculo
+    ADD CONSTRAINT tipos_documento_vehiculo_nombre_key UNIQUE (nombre);
+
+
+--
+-- Name: tipos_documento_vehiculo tipos_documento_vehiculo_pkey; Type: CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".tipos_documento_vehiculo
+    ADD CONSTRAINT tipos_documento_vehiculo_pkey PRIMARY KEY (codigo);
 
 
 --
@@ -2901,6 +3325,27 @@ ALTER TABLE ONLY "VialNex".zonas
 
 
 --
+-- Name: avisos_proveedor_idx; Type: INDEX; Schema: VialNex; Owner: -
+--
+
+CREATE INDEX avisos_proveedor_idx ON "VialNex".avisos_proveedor_abiertos USING btree (proveedor_id, abierto_en DESC);
+
+
+--
+-- Name: indisp_una_vigente_por_vehiculo; Type: INDEX; Schema: VialNex; Owner: -
+--
+
+CREATE UNIQUE INDEX indisp_una_vigente_por_vehiculo ON "VialNex".indisponibilidades_vehiculo USING btree (vehiculo_id) WHERE (hasta IS NULL);
+
+
+--
+-- Name: indisp_vehiculo_idx; Type: INDEX; Schema: VialNex; Owner: -
+--
+
+CREATE INDEX indisp_vehiculo_idx ON "VialNex".indisponibilidades_vehiculo USING btree (vehiculo_id, desde DESC);
+
+
+--
 -- Name: ix_entregas_bultos_entrega; Type: INDEX; Schema: VialNex; Owner: -
 --
 
@@ -2929,6 +3374,13 @@ CREATE INDEX ix_recuperacion_usuario ON "VialNex".recuperacion_clave USING btree
 
 
 --
+-- Name: proveedores_nombre_unico; Type: INDEX; Schema: VialNex; Owner: -
+--
+
+CREATE UNIQUE INDEX proveedores_nombre_unico ON "VialNex".proveedores USING btree (lower(btrim((nombre)::text)));
+
+
+--
 -- Name: uq_roles_nombre; Type: INDEX; Schema: VialNex; Owner: -
 --
 
@@ -2950,6 +3402,13 @@ CREATE UNIQUE INDEX ux_usuarios_rut ON "VialNex".usuarios USING btree (rut) WHER
 
 
 --
+-- Name: vehiculos_proveedor_idx; Type: INDEX; Schema: VialNex; Owner: -
+--
+
+CREATE INDEX vehiculos_proveedor_idx ON "VialNex".vehiculos USING btree (proveedor_id) WHERE (proveedor_id IS NOT NULL);
+
+
+--
 -- Name: vn_cargos_venta; Type: INDEX; Schema: VialNex; Owner: -
 --
 
@@ -2961,6 +3420,13 @@ CREATE INDEX vn_cargos_venta ON "VialNex".cargos USING btree (venta_id);
 --
 
 CREATE INDEX vn_detalle_venta ON "VialNex".detalle_ventas USING btree (venta_id);
+
+
+--
+-- Name: vn_documentos_vehiculo_vigencia; Type: INDEX; Schema: VialNex; Owner: -
+--
+
+CREATE INDEX vn_documentos_vehiculo_vigencia ON "VialNex".documentos USING btree (vehiculo_id, tipo_vehiculo_codigo, vigente_desde DESC, vence_en DESC) WHERE ((tipo_vehiculo_codigo IS NOT NULL) AND (NOT anulado));
 
 
 --
@@ -3139,6 +3605,22 @@ CREATE CONSTRAINT TRIGGER vn_validar_posicion_bodega AFTER INSERT OR UPDATE ON "
 
 
 --
+-- Name: avisos_proveedor_abiertos avisos_proveedor_abiertos_abierto_por_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".avisos_proveedor_abiertos
+    ADD CONSTRAINT avisos_proveedor_abiertos_abierto_por_fkey FOREIGN KEY (abierto_por) REFERENCES "VialNex".usuarios(id);
+
+
+--
+-- Name: avisos_proveedor_abiertos avisos_proveedor_abiertos_proveedor_id_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".avisos_proveedor_abiertos
+    ADD CONSTRAINT avisos_proveedor_abiertos_proveedor_id_fkey FOREIGN KEY (proveedor_id) REFERENCES "VialNex".proveedores(id);
+
+
+--
 -- Name: cambios_ruta cambios_ruta_cambiado_por_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
 --
 
@@ -3248,6 +3730,22 @@ ALTER TABLE ONLY "VialNex".documentos
 
 ALTER TABLE ONLY "VialNex".documentos
     ADD CONSTRAINT documentos_personal_id_fkey FOREIGN KEY (personal_id) REFERENCES "VialNex".personal(id);
+
+
+--
+-- Name: documentos documentos_registrado_por_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".documentos
+    ADD CONSTRAINT documentos_registrado_por_fkey FOREIGN KEY (registrado_por) REFERENCES "VialNex".usuarios(id);
+
+
+--
+-- Name: documentos documentos_tipo_vehiculo_codigo_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".documentos
+    ADD CONSTRAINT documentos_tipo_vehiculo_codigo_fkey FOREIGN KEY (tipo_vehiculo_codigo) REFERENCES "VialNex".tipos_documento_vehiculo(codigo);
 
 
 --
@@ -3395,6 +3893,30 @@ ALTER TABLE ONLY "VialNex".hitos_ruta
 
 
 --
+-- Name: indisponibilidades_vehiculo indisponibilidades_vehiculo_registrada_por_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".indisponibilidades_vehiculo
+    ADD CONSTRAINT indisponibilidades_vehiculo_registrada_por_fkey FOREIGN KEY (registrada_por) REFERENCES "VialNex".usuarios(id);
+
+
+--
+-- Name: indisponibilidades_vehiculo indisponibilidades_vehiculo_resuelta_por_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".indisponibilidades_vehiculo
+    ADD CONSTRAINT indisponibilidades_vehiculo_resuelta_por_fkey FOREIGN KEY (resuelta_por) REFERENCES "VialNex".usuarios(id);
+
+
+--
+-- Name: indisponibilidades_vehiculo indisponibilidades_vehiculo_vehiculo_id_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".indisponibilidades_vehiculo
+    ADD CONSTRAINT indisponibilidades_vehiculo_vehiculo_id_fkey FOREIGN KEY (vehiculo_id) REFERENCES "VialNex".vehiculos(id);
+
+
+--
 -- Name: mantenimientos mantenimientos_vehiculo_id_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
 --
 
@@ -3512,6 +4034,14 @@ ALTER TABLE ONLY "VialNex".paradas_ruta
 
 ALTER TABLE ONLY "VialNex".personal
     ADD CONSTRAINT personal_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES "VialNex".usuarios(id);
+
+
+--
+-- Name: personal personal_vehiculo_habitual_id_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".personal
+    ADD CONSTRAINT personal_vehiculo_habitual_id_fkey FOREIGN KEY (vehiculo_habitual_id) REFERENCES "VialNex".vehiculos(id);
 
 
 --
@@ -3643,6 +4173,14 @@ ALTER TABLE ONLY "VialNex".usuarios_roles
 
 
 --
+-- Name: vehiculos vehiculos_proveedor_id_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
+--
+
+ALTER TABLE ONLY "VialNex".vehiculos
+    ADD CONSTRAINT vehiculos_proveedor_id_fkey FOREIGN KEY (proveedor_id) REFERENCES "VialNex".proveedores(id);
+
+
+--
 -- Name: ventas ventas_cliente_id_fkey; Type: FK CONSTRAINT; Schema: VialNex; Owner: -
 --
 
@@ -3678,5 +4216,5 @@ ALTER TABLE ONLY "VialNex".ventas
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 5esKaldsUTglEPlMhDr91gBKEGIqCz5P9qPvtN0h48WObCkHenRdvW2agizUcZm
+\unrestrict a4NQieicLdD6K3aaep1EiVD7QWtKRjZCkXK62k1MKirDTXhnznFgl1kgsxNgWZA
 

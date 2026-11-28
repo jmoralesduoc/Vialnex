@@ -1,0 +1,67 @@
+{
+  "expo": {
+    "name": "vialNex",
+    "slug": "vialnex-movil",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "cl.vialnex.movil",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png",
+        "backgroundColor": "#0E2A3F"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 280,
+          "resizeMode": "contain",
+          "backgroundColor": "#0E2A3F"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "vialNex usa la cámara para escanear los códigos de barra de los bultos.",
+          "recordAudioAndroidPermission": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "vialNex usa la cámara para registrar la foto de un producto dañado."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "expo-asset",
+      "expo-secure-store",
+      "expo-status-bar"
+    ],
+    "extra": {
+      "apiUrl": "https://api.vialnex.app/api",
+      "apiKey": "DEFINIR_EN_ENTORNO",
+      "eas": {
+        "projectId": "93881a1b-52b1-4412-b67f-628422673a47"
+      }
+    }
+  }
+}

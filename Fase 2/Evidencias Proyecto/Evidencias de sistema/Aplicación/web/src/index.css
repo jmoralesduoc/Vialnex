@@ -1,0 +1,109 @@
+@import url("https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,600..900&family=Public+Sans:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Materiales de identidad vialNex */
+  --color-asfalto: #0e2a3f;
+  --color-ruta: #0f7f75;
+  --color-papel: #f4f8f9;
+  --color-tiza: #ffffff;
+  --color-urgente: #c8651b;
+  --color-grafito: #15242e;
+  /* Semáforo del inicio: rojo falló, naranja (urgente) en riesgo, amarillo hoy, verde (ruta) listo */
+  --color-critico: #c23b3b;
+  --color-aviso: #a87a00;
+  /* Gráficos: la parte «anulada» o inactiva de una dona; los demás colores salen de los materiales de arriba. */
+  --color-grafico-neutro: #a9b7c1;
+
+  /* Alias semánticos para compatibilidad con el resto de pantallas */
+  --color-primary: #0f7f75;
+  --color-accent: #0f7f75;
+  /* Fondo de la barra lateral, de las pantallas de acceso y de las zonas de estado; no es el color del texto. */
+  --color-dark: #0e2a3f;
+  --color-ink: #15242e;
+  --color-surface: #ffffff;
+  --color-link: #0f7f75;
+  --color-bg: #f4f8f9;
+  --color-text-secondary: #526573;
+  --color-border: #d5e0e6;
+
+  /* Tipografía: Archivo para titulares y cifras; Public Sans para texto corrido, etiquetas y formularios */
+  --font-display: "Archivo", Arial, sans-serif;
+  --font-sans: "Public Sans", Arial, sans-serif;
+
+  /* Escala tipográfica única: 48 / 32 / 24 / 18 / 15 / 13 */
+  --text-escala-48: 3rem;
+  --text-escala-32: 2rem;
+  --text-escala-24: 1.5rem;
+  --text-escala-18: 1.125rem;
+  --text-escala-15: 0.9375rem;
+  --text-escala-13: 0.8125rem;
+}
+
+/* Modo oscuro: se activa con la clase `dark` en <html> (ver src/lib/tema.ts). */
+html.dark {
+  color-scheme: dark;
+  --color-asfalto: #0b2233;
+  --color-ruta: #18a396;
+  --color-papel: #0a141c;
+  --color-tiza: #12212d;
+  --color-urgente: #e58238;
+  --color-grafito: #e6eef4;
+  --color-critico: #f06a6a;
+  --color-aviso: #f2c230;
+  --color-grafico-neutro: #4a5f70;
+
+  --color-primary: #18a396;
+  --color-accent: #0f7f75;
+  --color-dark: #07101a;
+  --color-ink: #e6eef4;
+  --color-surface: #12212d;
+  --color-link: #36c2b5;
+  --color-bg: #0a141c;
+  --color-text-secondary: #93a6b4;
+  --color-border: #26394a;
+}
+
+@layer base {
+  /* Los campos nativos no heredan el fondo: sin esto quedarían blancos sobre el tema oscuro. */
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]),
+  select,
+  textarea {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: var(--text-escala-15);
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+  }
+}
+
+/* Fila a la que lleva un aviso: celeste unos segundos y se apaga sola (ver src/hooks/useResaltado.ts). */
+@keyframes resaltado-aviso {
+  0%,
+  70% {
+    background-color: var(--celeste-aviso);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.resaltado-aviso {
+  --celeste-aviso: #bfe3f7;
+  animation: resaltado-aviso 4s ease-out;
+}
+
+html.dark .resaltado-aviso {
+  --celeste-aviso: #1f5a7a;
+}
+
+/* Números tabulares obligatorios en cantidades, montos, horarios y patentes */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

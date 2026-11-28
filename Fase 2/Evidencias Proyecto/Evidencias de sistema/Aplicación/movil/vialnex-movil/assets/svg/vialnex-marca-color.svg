@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360" width="360" height="360" role="img" aria-label="vialNex">
+  <title>vialNex</title>
+  <g>
+    <line x1="180" y1="180" x2="48.36" y2="104.00" stroke="#2E7FB8" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="48.36" cy="104.00" r="21" fill="#2E7FB8"/>
+    <line x1="180" y1="180" x2="180.00" y2="28.00" stroke="#2E7FB8" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="180.00" cy="28.00" r="21" fill="#2E7FB8"/>
+    <line x1="180" y1="180" x2="311.64" y2="104.00" stroke="#2E7FB8" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="311.64" cy="104.00" r="21" fill="#2E7FB8"/>
+    <line x1="180" y1="180" x2="311.64" y2="256.00" stroke="#2E7FB8" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="311.64" cy="256.00" r="21" fill="#2E7FB8"/>
+    <line x1="180" y1="180" x2="180.00" y2="332.00" stroke="#2E7FB8" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="180.00" cy="332.00" r="21" fill="#2E7FB8"/>
+    <line x1="180" y1="180" x2="48.36" y2="256.00" stroke="#2E7FB8" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="48.36" cy="256.00" r="21" fill="#2E7FB8"/>
+    <circle cx="180" cy="180" r="44" fill="#16A394"/>
+  </g>
+</svg>

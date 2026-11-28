@@ -1,0 +1,25 @@
+caso;resultado;nota;archivo;momento
+1.1;ok;Entra Bodega1 y abre la lista de ordenes asignadas;video 22-51;2026-11-07 22:51
+1.2;ok;Entra conductor1 y abre la confirmacion del camion BCDF-12;video 23-12;2026-11-07 23:12
+2.1;ok;Pantalla Elegir camion antes del primer escaneo;video 22-51;2026-11-07 22:51
+2.2;ok;Tarjeta Capacidad del camion con peso y volumen;video 22-51;2026-11-07 22:51
+2.3;ok;Escaneo correcto: 3 de 9 bultos, 67 por ciento, posicion a cargada;video 22-51;2026-11-07 22:51
+2.7;ok;Sin stock registrado y la posicion queda excluida;video 22-51;2026-11-07 22:51
+2.9;ok;Danada con fotografia: Equipo de sonido marcada como danada;video 22-51;2026-11-07 22:51
+2.10;pendiente;Implementado en la app (Corregir en la lista y en el aviso de posicion ya marcada, nota obligatoria). Antes: falla, mandaba a administracion. Falta repetir el caso en el telefono;;2026-11-07
+2.11;na;Depende de 2.10, que la app no implementa;;2026-11-07 22:51
+3.1;ok;Patente grande, marca y modelo, ruta, entregas y bultos a bordo;video 23-12;2026-11-07 23:12
+3.2;ok;La patente de la app coincide con la de la ruta: BCDF-12;video 23-12;2026-11-07 23:12
+3.3;ok;Iniciar ruta abre el recorrido de 8 entregas;video 23-12;2026-11-07 23:12
+4.1;na;Las ventas de prueba no traen ventana horaria: la columna Ventana sale vacia;captura rutas;2026-11-07 23:03
+4.3;na;No se pudo probar el rechazo PM antes de AM por lo mismo que 4.1;;2026-11-07 23:03
+4.6;ok;Al tocar la direccion ofrece Waze o Google Maps;video 23-12;2026-11-07 23:12
+4.7;ok;Las paradas entregadas se muestran sin flechas de orden;video 23-12;2026-11-07 23:12
+5.1;ok;Ningun bulto viene marcado: Faltan 6 bultos por responder;video 23-12;2026-11-07 23:12
+5.2;ok;Confirmar deshabilitado mientras falten bultos por responder;video 23-12;2026-11-07 23:12
+5.3;ok;Entrega completa con foto y firma registrada;video 23-12;2026-11-07 23:12
+5.4;ok;LA FIRMA SE GUARDA: trazo legible y queda en el registro de la entrega;video 23-12;2026-11-07 23:12
+5.5;ok;Entrega parcial: aviso de reposicion, se genero la orden N 104;video 23-12;2026-11-07 23:12
+5.6;ok;Entrega fallida con motivo Domicilio cerrado;video 23-12;2026-11-07 23:12
+6.2;ok;Ruta cerrada con todas las paradas resueltas;video 23-12;2026-11-07 23:12
+6.4;ok;Reporte de rutas cerradas: 7 entregadas, 1 no entregada, 58 y 6 bultos;video 23-12;2026-11-07 23:12
