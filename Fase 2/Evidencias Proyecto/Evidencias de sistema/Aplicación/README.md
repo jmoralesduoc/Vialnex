@@ -1,11 +1,13 @@
 ﻿# vialNex: código fuente
 
-| Carpeta | Qué es | Tecnología |
-|---|---|---|
-| `api/` | API REST (módulos por dominio, JWT, Swagger) | NestJS 11 · TypeScript · pg |
-| `web/` | Aplicación web: ventas, bodega, rutas, flota, monitoreo y tablero | React · Vite · TypeScript · Vitest |
-| `movil/` | App de bodega y conductor (escaneo, entrega con foto y firma) | Expo · React Native · TypeScript |
+El código fuente está en tres archivos protegidos con contraseña (AES-256):
 
-Las reglas de negocio viven en PostgreSQL (funciones PL/pgSQL): ver `../Base de datos`.
-No se incluyen `node_modules`, compilados ni archivos `.env`: cada carpeta trae `.env.example` cuando aplica.
-Instalar con `npm ci` y ejecutar según el `package.json` de cada carpeta.
+| Archivo | Contenido |
+|---|---|
+| `vialNex_api.zip` | API REST · NestJS 11 · TypeScript |
+| `vialNex_web.zip` | Aplicación web · React · Vite · TypeScript |
+| `vialNex_movil.zip` | App de bodega y conductor · Expo · React Native |
+
+- Para abrirlos se necesita 7-Zip o WinRAR (el Explorador de Windows no abre zip cifrados).
+- La contraseña la entrega el equipo al docente por un canal privado.
+- No incluyen `node_modules` ni archivos `.env`: instalar con `npm ci`.
