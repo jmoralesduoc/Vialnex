@@ -1,0 +1,9 @@
+﻿folio;rut_cliente;cliente;direccion;comuna;zona;fecha_despacho;recargo;hora_salida;guia;producto;codigo_barra;largo_cm;ancho_cm;alto_cm;peso_kg;bultos
+VT-07001;76.123.456-0;Distribuidora Los Andes SpA;Av. Pajaritos 3195;Maipú;RM_URBANA;2026-12-05;;08:00;GD-97001;Televisor 50 pulgadas;7807000000015;120;15;75;16;1
+VT-07001;76.123.456-0;Distribuidora Los Andes SpA;Av. Pajaritos 3195;Maipú;RM_URBANA;2026-12-05;;08:00;GD-97001;Soporte de pared TV;7807000000022;40;30;10;3;1
+VT-07002;77.234.567-4;Comercial Ñuñoa Ltda.;Av. Irarrázaval 2401;Ñuñoa;RM_URBANA;2026-12-05;;08:00;GD-97002;Microondas 25 litros;7807000000039;52;42;32;13;1
+VT-07003;76.345.678-1;Ferretería El Roble SpA;Av. Vicuña Mackenna 6100;La Florida;RM_URBANA;2026-12-05;;14:00;GD-97003;Taladro percutor;7807000000046;45;35;15;4;1
+VT-07003;76.345.678-1;Ferretería El Roble SpA;Av. Vicuña Mackenna 6100;La Florida;RM_URBANA;2026-12-05;;14:00;GD-97003;Escalera de aluminio;7807000000053;180;50;12;9;1
+VT-07004;78.456.789-3;Hogar y Diseño SpA;Av. Apoquindo 4500;Las Condes;RM_URBANA;2026-12-05;;14:00;GD-97004;Lavadora 9 kg;7807000000060;60;60;85;58;1
+VT-07005;76.567.891-9;Tecno Norte Ltda.;Av. Independencia 1250;Independencia;RM_URBANA;2026-12-05;;08:00;GD-97005;Notebook 15 pulgadas;7807000000077;45;35;8;3;1
+VT-07005;76.567.891-9;Tecno Norte Ltda.;Av. Independencia 1250;Independencia;RM_URBANA;2026-12-05;;08:00;GD-97005;Impresora multifuncional;7807000000084;48;38;25;8;1
